@@ -1,0 +1,70 @@
+name: ml-retraining-ab-test
+
+x-app: &app
+  image: ml-retraining-ab-test:local
+  env_file: .env
+  environment:
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    ROUTER_URL: http://router:8000
+    RUNTIME_DIR: /runtime
+  volumes:
+    - ./runtime:/runtime
+
+services:
+  mlflow:
+    <<: *app
+    environment: {}
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////registry/mlflow.db
+      - --serve-artifacts
+      - --artifacts-destination=/registry/artifacts
+    volumes:
+      - mlflow_state:/registry
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  worker:
+    <<: *app
+    build: .
+    command: ["gunicorn", "--bind=0.0.0.0:8001", "--workers=1", "--timeout=1200", "ml_demo.worker:app"]
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  router:
+    <<: *app
+    command: ["gunicorn", "--bind=0.0.0.0:8000", "--workers=1", "--threads=4", "--access-logfile=-", "ml_demo.router:app"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  airflow:
+    image: apache/airflow:2.10.5-python3.11
+    command: standalone
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      WORKER_URL: http://worker:8001
+    volumes:
+      - airflow_state:/opt/airflow
+      - ./dags:/opt/airflow/dags:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - worker
+
+volumes:
+  airflow_state:
+  mlflow_state:

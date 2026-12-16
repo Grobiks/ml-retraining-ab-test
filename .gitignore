@@ -1,0 +1,7 @@
+/.env
+/runtime/
+__pycache__/
+*.py[cod]
+*.pkl
+/mlruns/
+/logs.log
